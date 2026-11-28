@@ -581,10 +581,29 @@ class AutoRegisterTool:
                             k in c_msg_low
                             for k in ("socket error", "winerror", "handshake", "timed out", "timeout", "forcibly closed", "aborted")
                         )
-                        if is_net_err:
+                        is_rate_limited = "error_code: 5" in c_msg or "error_code:5" in c_msg
+
+                        if is_rate_limited:
+                            logger.warning(f"   ⚠️ Máy chủ game giới hạn tần suất tạo nhân vật (error_code: 5) trên IP hiện tại.")
+                            if self.auto_rotate and proxy_info and proxy_info.get("port"):
+                                logger.info(f"   🔄 Kích hoạt tự động xoay IP cho proxy cổng {proxy_info['port']}...")
+                                rot_ok, new_ip = rotate_proxy(proxy_info, self.rotate_url)
+                                if rot_ok:
+                                    logger.info(f"   ✅ Đã xoay sang IP mới: {new_ip}. Đợi 2.0s để đường truyền ổn định rồi thử lại...")
+                                    time.sleep(2.0)
+                                    # Tạo lại socket client với kết nối mới
+                                    socket_client = GameSocketClient(proxy=proxy_info, device_telemetry=device_info)
+                                else:
+                                    time.sleep(3.0)
+                            else:
+                                wait_rate = 3.5 + char_attempt * 1.5
+                                logger.info(f"   ⏳ Nghỉ {wait_rate:.1f}s để máy chủ giải phóng giới hạn...")
+                                time.sleep(wait_rate)
+                        elif is_net_err:
                             logger.info(f"   ℹ️ Kết nối tạo nhân vật '{current_char_name}' gián đoạn ({c_msg}), đợi nhẹ rồi kết nối lại...")
                             time.sleep(1.2)
                         else:
+                            # Lỗi do tên trùng (error_code: 1) hoặc tên không hợp lệ -> Đổi tên mới
                             logger.info(f"   ℹ️ Tên '{current_char_name}' chưa tạo được ({c_msg}), đang đổi tên mới...")
                             new_name = self.account_gen.generate_character_name()
                             if new_name == current_char_name:
