@@ -263,6 +263,20 @@
                 </div>
                 <textarea id="textarea-proxies" class="proxy-textarea mt-1" rows="4" placeholder="Dán proxy vào đây (định dạng: ip:port hoặc ip:port:user:pass)&#10;Ví dụ:&#10;103.152.112.50:8080&#10;103.152.112.51:8080:user:pass"></textarea>
               </div>
+
+              <!-- Auto Rotate Proxy Settings -->
+              <div class="form-group mt-2" style="background: rgba(56, 189, 248, 0.05); border: 1px dashed rgba(56, 189, 248, 0.35); border-radius: 6px; padding: 8px 10px;">
+                <label class="custom-checkbox" style="display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none;">
+                  <input type="checkbox" id="chk-auto-rotate-proxy" checked>
+                  <span class="checkmark"></span>
+                  <span style="font-size: 12px; font-weight: 600; color: #38bdf8;">🔄 Tự động xoay IP khi bị chặn (HTTP 403 / Lỗi Proxy)</span>
+                </label>
+                <div id="rotate-url-box" class="mt-1" style="display: flex; gap: 8px; align-items: center;">
+                  <span style="font-size: 11px; color: #94a3b8; white-space: nowrap;">API Xoay IP:</span>
+                  <input type="text" id="input-rotate-proxy-url" class="form-input" style="height: 28px; font-size: 11px; padding: 2px 8px; flex: 1; background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 4px; color: #f1f5f9;" value="http://127.0.0.1/rotate?port={port}" placeholder="http://127.0.0.1/rotate?port={port}">
+                </div>
+              </div>
+
               <div id="proxy-check-status" class="proxy-check-status text-muted mt-1">
                 Chưa kiểm tra proxy. Danh sách proxy được lưu tự động trên trình duyệt để không mất khi tải lại trang.
               </div>

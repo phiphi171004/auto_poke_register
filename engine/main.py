@@ -69,17 +69,16 @@ import hashlib
 from pathlib import Path
 from typing import Optional, Dict, List, Any
 
-try:
-    if hasattr(sys.stdout, 'reconfigure'):
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace', line_buffering=True)
-    if hasattr(sys.stderr, 'reconfigure'):
-        sys.stderr.reconfigure(encoding='utf-8', errors='replace', line_buffering=True)
-except Exception:
-    pass
+if sys.platform == "win32":
+    try:
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+        sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
 
 from device_fingerprint import DeviceFingerprint
 from request_signer import RequestSigner
-from api_client import APIClient
+from api_client import APIClient, rotate_proxy
 from account_generator import AccountGenerator
 from game_socket_client import GameSocketClient
 from activity_claim_client import ActivityClaimClient
@@ -197,22 +196,15 @@ class FlushStreamHandler(logging.StreamHandler):
 
 
 _log_formatter = ThreadAwareFormatter('%(asctime)s - %(levelname)s - %(message)s')
+_file_handler = logging.FileHandler('auto_register.log', encoding='utf-8')
+_file_handler.setFormatter(_log_formatter)
 _stream_handler = FlushStreamHandler(sys.stdout)
 _stream_handler.setFormatter(_log_formatter)
-_log_handlers: List[logging.Handler] = [_stream_handler]
-try:
-    _log_path = Path(os.environ.get("POKEMON_LOG_PATH") or (Path(__file__).resolve().parent.parent / "data" / "auto_register.log"))
-    _log_path.parent.mkdir(parents=True, exist_ok=True)
-    _file_handler = logging.FileHandler(str(_log_path), encoding='utf-8')
-    _file_handler.setFormatter(_log_formatter)
-    _log_handlers.insert(0, _file_handler)
-except Exception:
-    pass
 
 # Setup logging
 logging.basicConfig(
     level=logging.INFO,
-    handlers=_log_handlers
+    handlers=[_file_handler, _stream_handler]
 )
 logger = logging.getLogger(__name__)
 
@@ -226,13 +218,17 @@ class AutoRegisterTool:
         default_zone: str = DEFAULT_GAME_ZONE_ID,
         max_per_minute: int = None,
         threads: int = 1,
-        proxies: Optional[List[dict]] = None
+        proxies: Optional[List[dict]] = None,
+        auto_rotate: bool = True,
+        rotate_url: str = "http://127.0.0.1/rotate?port={port}"
     ):
         self.max_per_minute = max_per_minute
         self.threads = max(1, threads)
         self.proxies = proxies or []
+        self.auto_rotate = auto_rotate
+        self.rotate_url = rotate_url or "http://127.0.0.1/rotate?port={port}"
         self.db_lock = threading.Lock()
-        self.api_client = APIClient(max_per_minute=max_per_minute)
+        self.api_client = APIClient(max_per_minute=max_per_minute, auto_rotate=auto_rotate, rotate_url=self.rotate_url)
         self.signer = RequestSigner()
         self.account_gen = AccountGenerator()
         self.socket_client = GameSocketClient()
@@ -312,24 +308,49 @@ class AutoRegisterTool:
 
         # Setup isolated clients per-thread / per-proxy with consistent device telemetry
         t_prefix = f"[Luồng #{thread_id}] " if thread_id else ""
-        api_client = APIClient(max_per_minute=self.max_per_minute, proxy=proxy_info)
+        api_client = APIClient(
+            max_per_minute=self.max_per_minute,
+            proxy=proxy_info,
+            auto_rotate=self.auto_rotate,
+            rotate_url=self.rotate_url
+        )
         socket_client = GameSocketClient(proxy=proxy_info, device_telemetry=device_info)
         activity_client = ActivityClaimClient(proxy=proxy_info)
         
-        # STEP 1: Initialize SDK
+        # STEP 1: Initialize SDK (with smart auto-rotate retry on 403 / connection errors)
         logger.info("📡 Step 1: Initializing SDK...")
         init_body = self.signer.build_init_sdk_body(device_info, first_install=True)
         
-        if not self.dry_run:
-            success, init_response, error = api_client.init_sdk(init_body)
-            if not success:
-                logger.error(f"❌ Bước 1 (Init SDK) thất bại: {error}. Bỏ tài khoản này theo quy tắc Fail-Fast.")
-                return {"success": False, "error": f"Init SDK failed: {error}"}
+        success = False
+        init_response = None
+        error = None
+        max_sdk_tries = 3 if (self.auto_rotate and proxy_info and proxy_info.get("port")) else 1
+
+        for sdk_try in range(max_sdk_tries):
+            if not self.dry_run:
+                success, init_response, error = api_client.init_sdk(init_body)
+                if success:
+                    logger.info("✅ SDK initialized")
+                    time.sleep(random.uniform(0.7, 1.5))
+                    break
+                else:
+                    err_str = str(error)
+                    if ("403" in err_str or "Connection error" in err_str or "ProxyError" in err_str) and self.auto_rotate and proxy_info and proxy_info.get("port") and sdk_try < max_sdk_tries - 1:
+                        logger.warning(f"⚠️ Init SDK bị chặn / lỗi ({err_str[:80]}) ở lần {sdk_try + 1}/{max_sdk_tries}. Gọi API xoay IP cổng {proxy_info['port']}...")
+                        rotate_proxy(proxy_info, self.rotate_url)
+                        api_client._init_session(use_proxy=True)
+                        time.sleep(1.5)
+                        continue
+                    else:
+                        break
             else:
-                logger.info("✅ SDK initialized")
-                time.sleep(random.uniform(0.7, 1.5))
-        else:
-            logger.info("✅ Dry run: Would initialize SDK")
+                logger.info("✅ Dry run: Would initialize SDK")
+                success = True
+                break
+
+        if not success:
+            logger.error(f"❌ Bước 1 (Init SDK) thất bại: {error}. Bỏ tài khoản này theo quy tắc Fail-Fast.")
+            return {"success": False, "error": f"Init SDK failed: {error}"}
         
         target_zone = str(game_zone_id if game_zone_id is not None else self.default_zone)
 
@@ -728,7 +749,7 @@ class AutoRegisterTool:
                     _THREAD_LOG_CTX.prefix = ""
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=self.threads) as executor:
-                # Dung cua so truot (sliding window) de tranh tao hang trieu Future trong RAM gay OOM sap may chu
+                # Dung cua so truot (sliding window) de tranh tao hang trieu Future trong RAM gay OOM
                 max_in_flight = max(self.threads * 2, 20)
                 active_futures = set()
                 task_iter = iter(range(count))
@@ -1238,6 +1259,27 @@ Examples:
     )
 
     parser.add_argument(
+        '--auto-rotate',
+        action='store_true',
+        default=True,
+        help='Auto rotate proxy IP when blocked by HTTP 403 or connection errors'
+    )
+
+    parser.add_argument(
+        '--no-auto-rotate',
+        action='store_false',
+        dest='auto_rotate',
+        help='Disable auto rotation of proxy IP'
+    )
+
+    parser.add_argument(
+        '--rotate-url',
+        type=str,
+        default='http://127.0.0.1/rotate?port={port}',
+        help='API URL template for rotating IP per port (default: http://127.0.0.1/rotate?port={port})'
+    )
+
+    parser.add_argument(
         '--output',
         type=str,
         default=None,
@@ -1341,7 +1383,9 @@ Examples:
         default_zone=args.zone,
         max_per_minute=args.max_per_minute,
         threads=args.threads,
-        proxies=proxies
+        proxies=proxies,
+        auto_rotate=args.auto_rotate,
+        rotate_url=args.rotate_url
     )
     
     # Test mode

@@ -15,6 +15,53 @@ from config import (
 logger = logging.getLogger(__name__)
 
 
+import threading
+
+_PORT_LOCKS = {}
+_PORT_LAST_ROTATED = {}
+_GLOBAL_ROTATE_LOCK = threading.Lock()
+
+
+def rotate_proxy(proxy_info: Optional[Dict], rotate_url_template: str = "http://127.0.0.1/rotate?port={port}") -> bool:
+    """Trigger external IP rotation API for the proxy's specific port."""
+    if not proxy_info or not proxy_info.get("port"):
+        return False
+    port = proxy_info["port"]
+    with _GLOBAL_ROTATE_LOCK:
+        if port not in _PORT_LOCKS:
+            _PORT_LOCKS[port] = threading.Lock()
+        p_lock = _PORT_LOCKS[port]
+
+    with p_lock:
+        now = time.time()
+        # Cooldown: if rotated within last 3.5s, let the new connection settle
+        if now - _PORT_LAST_ROTATED.get(port, 0) < 3.5:
+            logger.info(f"🔄 [Proxy :{port}] Cổng này vừa được xoay {int(now - _PORT_LAST_ROTATED[port])}s trước, chờ mạng ổn định...")
+            time.sleep(1.2)
+            return True
+
+        target_url = (rotate_url_template or "http://127.0.0.1/rotate?port={port}").replace("{port}", str(port))
+        try:
+            logger.info(f"🔄 [Proxy :{port}] Đang gọi API xoay IP: {target_url}...")
+            # Use direct connection (no proxy) to localhost rotate server with short timeout
+            resp = requests.get(target_url, timeout=7.0, proxies={"http": None, "https": None})
+            _PORT_LAST_ROTATED[port] = time.time()
+            if resp.status_code == 200:
+                try:
+                    data = resp.json()
+                    new_ip = data.get("new_ip") or data.get("ip") or "Mới"
+                    logger.info(f"✅ [Proxy :{port}] Xoay IP thành công -> IP mới: {new_ip}")
+                except Exception:
+                    logger.info(f"✅ [Proxy :{port}] Xoay IP thành công (HTTP 200)")
+                time.sleep(1.5)
+                return True
+            else:
+                logger.warning(f"⚠️ [Proxy :{port}] Gọi API xoay IP thất bại: HTTP {resp.status_code} ({resp.text[:100]})")
+        except Exception as e:
+            logger.warning(f"⚠️ [Proxy :{port}] Lỗi kết nối API xoay IP: {e}")
+    return False
+
+
 class RateLimiter:
     """Simple rate limiter"""
     
@@ -43,8 +90,16 @@ class RateLimiter:
 class APIClient:
     """Client for game API"""
     
-    def __init__(self, max_per_minute: Optional[int] = None, proxy: Optional[Dict] = None):
+    def __init__(
+        self, 
+        max_per_minute: Optional[int] = None, 
+        proxy: Optional[Dict] = None,
+        auto_rotate: bool = True,
+        rotate_url: str = "http://127.0.0.1/rotate?port={port}"
+    ):
         self.proxy = proxy
+        self.auto_rotate = auto_rotate
+        self.rotate_url = rotate_url or "http://127.0.0.1/rotate?port={port}"
         self.max_per_minute = max_per_minute
         self.session = None
         self._init_session(use_proxy=True)
@@ -122,6 +177,14 @@ class APIClient:
                             
                     except ValueError:
                         return False, None, "Invalid JSON response"
+                elif response.status_code == 403:
+                    last_error = f"HTTP 403: {response.text[:200]}"
+                    if self.auto_rotate and self.proxy and self.proxy.get("port") and attempt < retries - 1:
+                        logger.warning(f"⚠️ Bị chặn HTTP 403 (WAF block). Kích hoạt tự động xoay IP cho cổng {self.proxy['port']} (lần thử {attempt + 1}/{retries})...")
+                        if rotate_proxy(self.proxy, self.rotate_url):
+                            self._init_session(use_proxy=True)
+                            time.sleep(1.2)
+                            continue
                 else:
                     last_error = f"HTTP {response.status_code}: {response.text[:200]}"
                     
@@ -133,7 +196,16 @@ class APIClient:
             except requests.exceptions.ConnectionError as ce:
                 last_error = "Connection error"
                 err_text = str(ce)
-                if "10061" in err_text or "refused" in err_text.lower():
+                is_proxy_refused = "10061" in err_text or "refused" in err_text.lower()
+                is_proxy_err = "ProxyError" in err_text or is_proxy_refused
+                
+                if is_proxy_err and self.auto_rotate and self.proxy and self.proxy.get("port") and attempt < retries - 1:
+                    logger.warning(f"⚠️ Lỗi kết nối Proxy ({'10061 Refused' if is_proxy_refused else 'ProxyError'}). Gọi API xoay IP cho cổng {self.proxy['port']} (lần thử {attempt + 1}/{retries})...")
+                    if rotate_proxy(self.proxy, self.rotate_url):
+                        self._init_session(use_proxy=True)
+                        time.sleep(1.2)
+                        continue
+                elif is_proxy_refused:
                     logger.warning(f"⚠️ Cổng Proxy {self.proxy.get('host') if self.proxy else ''}:{self.proxy.get('port') if self.proxy else ''} bị đóng hoặc từ chối kết nối ([WinError 10061]). Bỏ qua cổng proxy này.")
                     self._init_session()
                 elif "ProxyError" in err_text:

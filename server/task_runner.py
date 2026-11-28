@@ -412,10 +412,17 @@ class TaskRunner:
             if custom_password:
                 args.extend(["--password", custom_password])
 
+            auto_rotate = bool(config.get("autoRotateProxy", True))
+            rotate_url = str(config.get("rotateProxyUrl", "http://127.0.0.1/rotate?port={port}") or "http://127.0.0.1/rotate?port={port}").strip()
+
             if network_mode == "proxy":
                 proxy_file = self._write_proxy_file(proxies)
                 if proxy_file:
                     args.extend(["--proxy-file", str(proxy_file), "--proxy-type", proxy_type])
+                    if auto_rotate:
+                        args.extend(["--auto-rotate", "--rotate-url", rotate_url])
+                    else:
+                        args.append("--no-auto-rotate")
 
             return await self._spawn_engine(args, mode="register")
 
@@ -447,10 +454,17 @@ class TaskRunner:
             if username:
                 args.extend(["--resume-user", username])
 
+            auto_rotate = bool(config.get("autoRotateProxy", True))
+            rotate_url = str(config.get("rotateProxyUrl", "http://127.0.0.1/rotate?port={port}") or "http://127.0.0.1/rotate?port={port}").strip()
+
             if network_mode == "proxy":
                 proxy_file = self._write_proxy_file(proxies)
                 if proxy_file:
                     args.extend(["--proxy-file", str(proxy_file), "--proxy-type", proxy_type])
+                    if auto_rotate:
+                        args.extend(["--auto-rotate", "--rotate-url", rotate_url])
+                    else:
+                        args.append("--no-auto-rotate")
 
             return await self._spawn_engine(args, mode="resume")
 

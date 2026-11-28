@@ -166,6 +166,10 @@ const selectProxyType = document.getElementById('select-proxy-type');
 const textareaProxies = document.getElementById('textarea-proxies');
 const btnCheckProxies = document.getElementById('btn-check-proxies');
 const btnClearProxies = document.getElementById('btn-clear-proxies');
+const chkAutoRotateProxy = document.getElementById('chk-auto-rotate-proxy');
+const inputRotateProxyUrl = document.getElementById('input-rotate-proxy-url');
+const STORAGE_KEY_AUTO_ROTATE_PROXY = 'pokemon_master_auto_rotate_proxy';
+const STORAGE_KEY_ROTATE_PROXY_URL = 'pokemon_master_rotate_proxy_url';
 const selectNatureFilter = document.getElementById('select-nature-filter');
 const badgeNatureCount = document.getElementById('badge-nature-count');
 const proxyCountBadge = document.getElementById('proxy-count-badge');
@@ -509,6 +513,26 @@ function setupMultiThreadingAndProxyUI() {
     selectProxyType.addEventListener('change', () => {
       safeStorageSet(STORAGE_KEY_PROXY_TYPE, selectProxyType.value);
       scheduleSaveProxiesToDb();
+    });
+  }
+
+  if (chkAutoRotateProxy) {
+    const savedAutoRotate = safeStorageGet(STORAGE_KEY_AUTO_ROTATE_PROXY);
+    if (savedAutoRotate !== null) {
+      chkAutoRotateProxy.checked = savedAutoRotate === 'true' || savedAutoRotate === true;
+    }
+    chkAutoRotateProxy.addEventListener('change', () => {
+      safeStorageSet(STORAGE_KEY_AUTO_ROTATE_PROXY, chkAutoRotateProxy.checked);
+    });
+  }
+
+  if (inputRotateProxyUrl) {
+    const savedRotateUrl = safeStorageGet(STORAGE_KEY_ROTATE_PROXY_URL);
+    if (savedRotateUrl) {
+      inputRotateProxyUrl.value = savedRotateUrl;
+    }
+    inputRotateProxyUrl.addEventListener('input', () => {
+      safeStorageSet(STORAGE_KEY_ROTATE_PROXY_URL, inputRotateProxyUrl.value.trim());
     });
   }
 
@@ -1371,6 +1395,8 @@ if (btnStart) {
 
     const autoIncrementUsername = chkAutoIncrementUsername ? chkAutoIncrementUsername.checked : true;
     const claimAndDraw = chkClaimAndDraw ? chkClaimAndDraw.checked : true;
+    const autoRotateProxy = chkAutoRotateProxy ? chkAutoRotateProxy.checked : true;
+    const rotateProxyUrl = (inputRotateProxyUrl && inputRotateProxyUrl.value.trim()) ? inputRotateProxyUrl.value.trim() : 'http://127.0.0.1/rotate?port={port}';
     const config = {
       count,
       zone,
@@ -1386,14 +1412,17 @@ if (btnStart) {
       threads,
       networkMode,
       proxyType,
-      proxies: proxiesText
+      proxies: proxiesText,
+      autoRotateProxy,
+      rotateProxyUrl
     };
 
     setRunningState(true, 'normal');
     const incDesc = (!isRandomUser && autoIncrementUsername) ? ' (Tự tăng số)' : '';
     const userDesc = customUsername ? `TK: '${customUsername}'${incDesc}` : 'TK: Random';
     const passDesc = customPassword ? 'MK: Cố định' : 'MK: Random';
-    const netDesc = isProxyMode ? `Proxy: ${proxyType.toUpperCase()}` : 'Mạng gốc';
+    const rotateDesc = (isProxyMode && autoRotateProxy) ? ' + Auto-Rotate' : '';
+    const netDesc = isProxyMode ? `Proxy: ${proxyType.toUpperCase()}${rotateDesc}` : 'Mạng gốc';
     addLogLine(`🚀 Bắt đầu tạo ${count} tài khoản trên Server ${zone} (${threads} luồng, ${netDesc}, ${userDesc}, ${passDesc}, Mục tiêu: [${targetDesc}])...`, 'success');
 
     const tabConsoleBtn = document.querySelector('.tab-btn[data-tab="tab-console"]');
