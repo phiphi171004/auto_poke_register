@@ -587,9 +587,9 @@ class AutoRegisterTool:
                             logger.warning(f"   ⚠️ Máy chủ game giới hạn tần suất tạo nhân vật (error_code: 5) trên IP hiện tại.")
                             if self.auto_rotate and proxy_info and proxy_info.get("port"):
                                 logger.info(f"   🔄 Kích hoạt tự động xoay IP cho proxy cổng {proxy_info['port']}...")
-                                rot_ok, new_ip = rotate_proxy(proxy_info, self.rotate_url)
+                                rot_ok = rotate_proxy(proxy_info, self.rotate_url)
                                 if rot_ok:
-                                    logger.info(f"   ✅ Đã xoay sang IP mới: {new_ip}. Đợi 2.0s để đường truyền ổn định rồi thử lại...")
+                                    logger.info(f"   ✅ Đã kích hoạt xoay IP thành công. Đợi 2.0s để đường truyền ổn định rồi thử lại...")
                                     time.sleep(2.0)
                                     # Tạo lại socket client với kết nối mới
                                     socket_client = GameSocketClient(proxy=proxy_info, device_telemetry=device_info)
