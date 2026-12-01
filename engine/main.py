@@ -101,9 +101,36 @@ def parse_proxy(raw_proxy: str, default_type: str = "http") -> Optional[dict]:
         proxy_type = scheme.lower()
         raw = remainder
 
+    if "@" in raw:
+        auth_part, host_port = raw.rsplit("@", 1)
+        h_parts = host_port.split(":")
+        cand_host = h_parts[0].strip() if len(h_parts) >= 1 else ""
+        cand_port_str = h_parts[1].strip() if len(h_parts) >= 2 else ""
+        if cand_host and (cand_port_str.isdigit() or len(h_parts) == 1):
+            u_parts = auth_part.split(":", 1)
+            username = u_parts[0].strip()
+            password = u_parts[1].strip() if len(u_parts) > 1 else None
+            port = int(cand_port_str) if cand_port_str.isdigit() else (1080 if proxy_type == "socks5" else 8080)
+            url = (
+                f"{proxy_type}://{username}:{password}@{cand_host}:{port}"
+                if password is not None
+                else f"{proxy_type}://{username}@{cand_host}:{port}"
+            )
+            return {
+                "type": proxy_type,
+                "host": cand_host,
+                "port": port,
+                "username": username,
+                "password": password,
+                "url": url,
+            }
+
     parts = raw.split(":")
-    if len(parts) == 4:
-        host, port_str, username, password = parts
+    if len(parts) >= 4:
+        host = parts[0].strip()
+        port_str = parts[1].strip()
+        username = parts[2].strip()
+        password = ":".join(parts[3:]).strip()
         try:
             port = int(port_str)
             return {
@@ -117,55 +144,19 @@ def parse_proxy(raw_proxy: str, default_type: str = "http") -> Optional[dict]:
         except ValueError:
             return None
     elif len(parts) == 2:
-        if "@" in raw:
-            auth_part, host_port = raw.rsplit("@", 1)
-            u_parts = auth_part.split(":", 1)
-            username = u_parts[0]
-            password = u_parts[1] if len(u_parts) > 1 else None
-            h_parts = host_port.split(":")
-            host = h_parts[0]
-            try:
-                port = int(h_parts[1])
-                return {
-                    "type": proxy_type,
-                    "host": host,
-                    "port": port,
-                    "username": username,
-                    "password": password,
-                    "url": f"{proxy_type}://{username}:{password}@{host}:{port}"
-                }
-            except ValueError:
-                return None
-        else:
-            host, port_str = parts
-            try:
-                port = int(port_str)
-                return {
-                    "type": proxy_type,
-                    "host": host,
-                    "port": port,
-                    "username": None,
-                    "password": None,
-                    "url": f"{proxy_type}://{host}:{port}"
-                }
-            except ValueError:
-                return None
-    elif "@" in raw:
-        auth_part, host_port = raw.rsplit("@", 1)
-        u_parts = auth_part.split(":", 1)
-        username = u_parts[0]
-        password = u_parts[1] if len(u_parts) > 1 else None
-        h_parts = host_port.split(":")
-        host = h_parts[0]
-        port = int(h_parts[1]) if len(h_parts) > 1 else (1080 if proxy_type == "socks5" else 8080)
-        return {
-            "type": proxy_type,
-            "host": host,
-            "port": port,
-            "username": username,
-            "password": password,
-            "url": f"{proxy_type}://{username}:{password}@{host}:{port}"
-        }
+        host, port_str = parts[0].strip(), parts[1].strip()
+        try:
+            port = int(port_str)
+            return {
+                "type": proxy_type,
+                "host": host,
+                "port": port,
+                "username": None,
+                "password": None,
+                "url": f"{proxy_type}://{host}:{port}"
+            }
+        except ValueError:
+            return None
     return None
 
 

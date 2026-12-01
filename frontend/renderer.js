@@ -2973,11 +2973,14 @@ function renderThreadProxyMapping() {
       proxyAssignedCount++;
       const rawP = rawProxies[proxyIdx];
       let displayProxy = rawP;
-      const parts = rawP.split(':');
       let shortKey = rawP;
-      if (parts.length >= 2) {
-        displayProxy = `${parts[0]}:${parts[1]}`;
-        shortKey = `${parts[0]}:${parts[1]}`;
+      const cleanP = rawP.replace(/^[a-zA-Z0-9]+:\/\//, '');
+      const atIdx = cleanP.lastIndexOf('@');
+      const hostPortPart = (atIdx !== -1 && cleanP.slice(atIdx + 1).includes(':')) ? cleanP.slice(atIdx + 1) : cleanP;
+      const parts = hostPortPart.split(':');
+      if (parts.length >= 2 && parts[0].trim() && parts[1].trim()) {
+        displayProxy = `${parts[0].trim()}:${parts[1].trim()}`;
+        shortKey = displayProxy;
       }
 
       const checkInfo = proxyCheckCache.get(rawP) || proxyCheckCache.get(shortKey);
